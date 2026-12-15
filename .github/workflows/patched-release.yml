@@ -69,15 +69,18 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git remote add upstream "https://github.com/$UPSTREAM.git"
-          git fetch -q upstream "refs/tags/$TAG:refs/tags/$TAG"
-          git checkout -q -b "patched/$TAG" "$TAG"
+          # 上游 tag 放到单独的 ref：本 fork 也有同名 tag（指向补丁提交），不能互相覆盖
+          git fetch -q --no-tags upstream "+refs/tags/$TAG:refs/upstream-tags/$TAG"
+          BASE=$(git rev-parse "refs/upstream-tags/$TAG^{commit}")
+          echo "BASE=$BASE" >> "$GITHUB_ENV"
+          git checkout -q -B "patched/$TAG" "$BASE"
           for b in $PATCHES; do
             commits=$(git cherry HEAD "origin/$b" | awk '$1=="+"{print $2}')
             if [ -z "$commits" ]; then echo "跳过 $b（上游已包含）"; continue; fi
             echo "叠 $b"
             git cherry-pick -x $commits || { echo "::error::$b 叠到 $TAG 冲突，需要本地解决"; exit 1; }
           done
-          git log --oneline "$TAG..HEAD"
+          git log --oneline "$BASE..HEAD"
 
       - uses: actions/setup-go@v6
         if: steps.v.outputs.skip == 'false'
@@ -139,7 +142,7 @@ jobs:
           git push -f origin "patched/$TAG"
           {
             echo "上游 [$TAG](https://github.com/$UPSTREAM/releases/tag/$TAG) + 自用补丁："
-            git log --format='- %s' "$TAG..HEAD"
+            git log --format='- %s' "$BASE..HEAD"
             echo
             echo "---"
             echo
