@@ -145,8 +145,11 @@ jobs:
             echo
             gh release view "$TAG" -R "$UPSTREAM" --json body -q .body
           } > notes.md
+          # 先推 tag 再建 Release：让 gh 顺带建 tag 在 Actions 里会报 "release with the same tag name already exists"
+          git tag -f "$TAG" HEAD
+          git push -f origin "refs/tags/$TAG"
           gh release create "$TAG" dist/sub2api_*_linux_amd64.tar.gz dist/checksums.txt \
-            --target "$(git rev-parse HEAD)" \
+            --verify-tag \
             --title "Sub2API $VERSION (patched)" \
             --notes-file notes.md \
             --latest="$LATEST"
