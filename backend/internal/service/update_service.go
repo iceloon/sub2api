@@ -32,7 +32,7 @@ var (
 const (
 	updateCacheKey = "update_check_cache"
 	updateCacheTTL = 1200 // 20 minutes
-	githubRepo     = "Wei-Shaw/sub2api"
+	githubRepo     = "iceloon/sub2api" // 自用补丁: 在线更新/回滚改读 fork 的 Release（叠好补丁的版本）
 
 	// Security: allowed download domains for updates
 	allowedDownloadHost = "github.com"
