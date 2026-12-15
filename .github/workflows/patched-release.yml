@@ -1,0 +1,152 @@
+# 自用：上游正式版 + 自有补丁 → 本 fork 的 Release
+#
+# 生产 sub2api 的在线更新源已改成本 fork（patch/update-source-fork），
+# 后台"检查更新 / 一键更新 / 回滚"读的就是这里发布的 Release。
+#
+# - 每 4 小时检查一次上游最新正式版；本 fork 还没有同名 Release 就构建发布
+# - 版本号与上游完全一致（不能带 -pN 后缀：后台比较版本会忽略后缀，插件 semver 会当成预发布）
+# - 补丁冲突或测试失败则不发布，GitHub 会邮件通知；本地解决后手动重跑（可指定 tag）
+# - 补丁列表改 PATCHES（本 fork 的分支名，按顺序叠）
+name: patched-release
+
+on:
+  schedule:
+    - cron: '17 */4 * * *'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '上游 tag（留空 = 上游最新正式版）'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: patched-release
+  cancel-in-progress: false
+
+env:
+  UPSTREAM: Wei-Shaw/sub2api
+  PATCHES: >-
+    feat/images-extra-model-prefixes
+    fix/openai-invalid-encrypted-reasoning-retry
+    patch/update-source-fork
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: 确定版本
+        id: v
+        run: |
+          LATEST=$(gh release view -R "$UPSTREAM" --json tagName -q .tagName)
+          TAG="${{ inputs.tag }}"
+          TAG=${TAG:-$LATEST}
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "latest=$([ "$TAG" = "$LATEST" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::$TAG 已发布过，跳过"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v6
+        if: steps.v.outputs.skip == 'false'
+        with:
+          fetch-depth: 0
+
+      - name: 叠补丁
+        if: steps.v.outputs.skip == 'false'
+        env:
+          TAG: ${{ steps.v.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream "https://github.com/$UPSTREAM.git"
+          git fetch -q upstream "refs/tags/$TAG:refs/tags/$TAG"
+          git checkout -q -b "patched/$TAG" "$TAG"
+          for b in $PATCHES; do
+            commits=$(git cherry HEAD "origin/$b" | awk '$1=="+"{print $2}')
+            if [ -z "$commits" ]; then echo "跳过 $b（上游已包含）"; continue; fi
+            echo "叠 $b"
+            git cherry-pick -x $commits || { echo "::error::$b 叠到 $TAG 冲突，需要本地解决"; exit 1; }
+          done
+          git log --oneline "$TAG..HEAD"
+
+      - uses: actions/setup-go@v6
+        if: steps.v.outputs.skip == 'false'
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: 单元测试
+        if: steps.v.outputs.skip == 'false'
+        working-directory: backend
+        run: |
+          go vet -tags unit ./internal/config/ ./internal/service/ ./internal/handler/
+          go test -tags unit ./internal/config/ ./internal/service/ ./internal/handler/
+
+      - uses: pnpm/action-setup@v6
+        if: steps.v.outputs.skip == 'false'
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v6
+        if: steps.v.outputs.skip == 'false'
+        with:
+          node-version: '24'
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: 构建前端
+        if: steps.v.outputs.skip == 'false'
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build
+          test -f ../backend/internal/web/dist/index.html
+
+      - name: 构建 linux/amd64
+        if: steps.v.outputs.skip == 'false'
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          SHA=$(git rev-parse HEAD)
+          mkdir -p dist
+          cd backend
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags embed -trimpath \
+            -ldflags "-s -w -X main.Version=$VERSION -X main.Commit=$SHA -X main.Date=$(date -u +%Y-%m-%dT%H:%M:%SZ) -X main.BuildType=release" \
+            -o ../dist/sub2api ./cmd/server
+          cd ../dist
+          # 命名与官方 goreleaser 一致：后台按 "linux_amd64" 找压缩包，按 checksums.txt 校验
+          tar czf "sub2api_${VERSION}_linux_amd64.tar.gz" sub2api
+          sha256sum "sub2api_${VERSION}_linux_amd64.tar.gz" > checksums.txt
+          cat checksums.txt
+
+      - name: 发布
+        if: steps.v.outputs.skip == 'false'
+        env:
+          TAG: ${{ steps.v.outputs.tag }}
+          VERSION: ${{ steps.v.outputs.version }}
+          LATEST: ${{ steps.v.outputs.latest }}
+        run: |
+          git push -f origin "patched/$TAG"
+          {
+            echo "上游 [$TAG](https://github.com/$UPSTREAM/releases/tag/$TAG) + 自用补丁："
+            git log --format='- %s' "$TAG..HEAD"
+            echo
+            echo "---"
+            echo
+            gh release view "$TAG" -R "$UPSTREAM" --json body -q .body
+          } > notes.md
+          gh release create "$TAG" dist/sub2api_*_linux_amd64.tar.gz dist/checksums.txt \
+            --target "$(git rev-parse HEAD)" \
+            --title "Sub2API $VERSION (patched)" \
+            --notes-file notes.md \
+            --latest="$LATEST"
