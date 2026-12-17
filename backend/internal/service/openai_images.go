@@ -659,19 +659,46 @@ func isGeminiCompatibleImageModel(model string) bool {
 		(strings.HasSuffix(model, "-image") || strings.Contains(model, "-image-"))
 }
 
-// imagesModelMatchesExtraPrefix 判断 model 是否落在配置的额外生图模型前缀里。
-// 前缀按不区分大小写匹配，条目既可以是厂商前缀（gemini-nano-），也可以是完整模型名。
+// imagesModelMatchesExtraPrefix 判断 model 是否命中配置的额外生图模型规则（不区分大小写）：
+//   - 不含 `*` 的条目按前缀匹配（兼容旧配置），如 `doubao-seedream-`、`image2-pro`；
+//   - 含 `*` 的条目按通配符整串匹配，`*` 匹配任意长度字符（含空串和 `/`），
+//     如 `*seedream*`、`*-banana-*`。只有 `*` 是特殊字符。
+//
+// 内置原生生图模型（gpt-image-*、grok-imagine / grok-imagine-image*）永远不参与匹配：命中这里会被强制只走
+// api_key 账号并原样转发，像 `*-image-*` 这样的宽泛规则会误伤它们的 OAuth 账号与原生处理。
 func imagesModelMatchesExtraPrefix(model string, extraPrefixes []string) bool {
 	m := strings.ToLower(strings.TrimSpace(model))
-	if m == "" {
+	if m == "" || isOpenAIImageGenerationModel(m) {
 		return false
 	}
-	for _, prefix := range extraPrefixes {
-		p := strings.ToLower(strings.TrimSpace(prefix))
-		if p == "" {
+	for _, entry := range extraPrefixes {
+		pattern := strings.ToLower(strings.TrimSpace(entry))
+		if pattern == "" {
 			continue
 		}
-		if strings.HasPrefix(m, p) {
+		if !strings.Contains(pattern, "*") {
+			if strings.HasPrefix(m, pattern) {
+				return true
+			}
+			continue
+		}
+		parts := strings.Split(pattern, "*")
+		// 首段锚定开头、末段锚定结尾，中间各段按顺序出现即可。
+		if !strings.HasPrefix(m, parts[0]) {
+			continue
+		}
+		rest := m[len(parts[0]):]
+		last := parts[len(parts)-1]
+		matched := true
+		for _, part := range parts[1 : len(parts)-1] {
+			idx := strings.Index(rest, part)
+			if idx < 0 {
+				matched = false
+				break
+			}
+			rest = rest[idx+len(part):]
+		}
+		if matched && len(rest) >= len(last) && strings.HasSuffix(rest, last) {
 			return true
 		}
 	}
