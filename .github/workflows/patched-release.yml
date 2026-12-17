@@ -28,8 +28,10 @@ concurrency:
 
 env:
   UPSTREAM: Wei-Shaw/sub2api
+  # patch/images-model-patterns = PR #9063（已解决 v0.2.30 冲突）+ 通配符规则；
+  # 上游 PR 分支 feat/images-extra-model-prefixes 保持不动
   PATCHES: >-
-    feat/images-extra-model-prefixes
+    patch/images-model-patterns
     fix/openai-invalid-encrypted-reasoning-retry
     patch/update-source-fork
 
