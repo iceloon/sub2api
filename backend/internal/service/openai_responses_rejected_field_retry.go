@@ -30,6 +30,9 @@ var (
 	openAIResponsesMissingSchemaTypePattern         = regexp.MustCompile(`(?i)\bgot\s+["']?type\s*:\s*["']?none["']?`)
 )
 
+// 严格校验请求体的上游（如 Perplexity）报 `json: unknown field "x"`；只放行可安全删除的元数据字段。
+var openAIResponsesUnknownFieldMessageParamPattern = regexp.MustCompile(`(?i)\bjson:\s*unknown\s+field\s+["']?(client_metadata)["']?`)
+
 type openAIResponsesRejectedFieldRetryState struct {
 	mu             sync.Mutex
 	budget         *openAIResponsesRejectedFieldRetryBudget
@@ -173,7 +176,7 @@ func normalizeOpenAIResponsesRejectedFieldRetryBody(statusCode int, body, respon
 			return removeOpenAIResponsesRejectedStatusAtIndex(body, index)
 		}
 		switch param {
-		case "max_output_tokens", "truncation", "max_tool_calls":
+		case "max_output_tokens", "truncation", "max_tool_calls", "client_metadata":
 			if gjson.GetBytes(body, param).Exists() {
 				retryBody, err := sjson.DeleteBytes(body, param)
 				if err != nil {
@@ -210,11 +213,15 @@ func isExplicitOpenAIResponsesFieldRejection(code, message string) bool {
 		return true
 	}
 	return strings.Contains(message, "unknown parameter") ||
-		strings.Contains(message, "unsupported parameter")
+		strings.Contains(message, "unsupported parameter") ||
+		openAIResponsesUnknownFieldMessageParamPattern.MatchString(message)
 }
 
 func openAIResponsesRejectedParamFromMessage(message string) string {
 	match := openAIResponsesRejectedMessageParamPattern.FindStringSubmatch(strings.TrimSpace(message))
+	if len(match) != 2 {
+		match = openAIResponsesUnknownFieldMessageParamPattern.FindStringSubmatch(strings.TrimSpace(message))
+	}
 	if len(match) != 2 {
 		return ""
 	}
