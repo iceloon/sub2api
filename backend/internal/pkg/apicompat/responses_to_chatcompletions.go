@@ -196,6 +196,8 @@ func ResponsesEventToChatChunks(evt *ResponsesStreamEvent, state *ResponsesEvent
 		return resToChatHandleFuncArgsDelta(evt, state)
 	case "response.function_call_arguments.done", "response.custom_tool_call_input.done":
 		return resToChatHandleFuncArgsDone(evt, state)
+	case "response.output_item.done":
+		return resToChatHandleOutputItemDone(evt, state)
 	case "response.reasoning_summary_text.delta",
 		// 原始推理文本增量（真实 Codex 客户端消费的 reasoning_text.delta），
 		// 与 reasoning summary 一样映射为 reasoning_content。
@@ -386,14 +388,36 @@ func resToChatHandleFuncArgsDone(evt *ResponsesStreamEvent, state *ResponsesEven
 	if evt.Type == "response.custom_tool_call_input.done" {
 		completed = evt.Input
 	}
-	current := state.OutputIndexToArguments[evt.OutputIndex]
+	return resToChatEmitCompletedArgs(evt.OutputIndex, idx, completed, state)
+}
+
+// resToChatHandleOutputItemDone 补发工具调用参数：部分上游（如 Perplexity）不推送
+// *_arguments.delta/done，完整参数只放在 output_item.done 的 item 里。
+// 已经通过分片收到的部分不会重复下发。
+func resToChatHandleOutputItemDone(evt *ResponsesStreamEvent, state *ResponsesEventToChatState) []ChatCompletionsChunk {
+	if evt.Item == nil || (evt.Item.Type != "function_call" && evt.Item.Type != "custom_tool_call") {
+		return nil
+	}
+	idx, ok := state.OutputIndexToToolIndex[evt.OutputIndex]
+	if !ok {
+		return nil
+	}
+	completed := evt.Item.Arguments
+	if evt.Item.Type == "custom_tool_call" {
+		completed = evt.Item.Input
+	}
+	return resToChatEmitCompletedArgs(evt.OutputIndex, idx, completed, state)
+}
+
+func resToChatEmitCompletedArgs(outputIndex, idx int, completed string, state *ResponsesEventToChatState) []ChatCompletionsChunk {
+	current := state.OutputIndexToArguments[outputIndex]
 	if completed == "" || !strings.HasPrefix(completed, current) || completed == current {
 		return nil
 	}
 
 	remainder := completed[len(current):]
-	state.OutputIndexToArguments[evt.OutputIndex] = completed
-	delete(state.argumentBuffers, evt.OutputIndex)
+	state.OutputIndexToArguments[outputIndex] = completed
+	delete(state.argumentBuffers, outputIndex)
 	return []ChatCompletionsChunk{makeChatDeltaChunk(state, ChatDelta{
 		ToolCalls: []ChatToolCall{{
 			Index: &idx,
