@@ -245,7 +245,8 @@ func ResponsesEventToChatChunks(evt *ResponsesStreamEvent, state *ResponsesEvent
 		}
 		return resToChatHandleOutputItemAdded(evt, state)
 	case "response.output_item.done":
-		return resToChatHandleOutputItemDone(evt, state)
+		// 两者处理的 item 类型互斥（reasoning / 工具调用）
+		return append(resToChatHandleOutputItemDone(evt, state), resToChatHandleToolCallItemDone(evt, state)...)
 	case "response.function_call_arguments.delta",
 		// custom/freeform 工具（如新版 apply_patch）的输入增量与 function_call 参数增量同形，
 		// 均按 OutputIndex 累加到对应工具调用。
@@ -550,14 +551,36 @@ func resToChatHandleFuncArgsDone(evt *ResponsesStreamEvent, state *ResponsesEven
 	if evt.Type == "response.custom_tool_call_input.done" {
 		completed = evt.Input
 	}
-	current := state.OutputIndexToArguments[evt.OutputIndex]
+	return resToChatEmitCompletedArgs(evt.OutputIndex, idx, completed, state)
+}
+
+// resToChatHandleToolCallItemDone 补发工具调用参数：部分上游（如 Perplexity）不推送
+// *_arguments.delta/done，完整参数只放在 output_item.done 的 item 里。
+// 已经通过分片收到的部分不会重复下发。
+func resToChatHandleToolCallItemDone(evt *ResponsesStreamEvent, state *ResponsesEventToChatState) []ChatCompletionsChunk {
+	if evt.Item == nil || (evt.Item.Type != "function_call" && evt.Item.Type != "custom_tool_call") {
+		return nil
+	}
+	idx, ok := state.OutputIndexToToolIndex[evt.OutputIndex]
+	if !ok {
+		return nil
+	}
+	completed := evt.Item.Arguments
+	if evt.Item.Type == "custom_tool_call" {
+		completed = evt.Item.Input
+	}
+	return resToChatEmitCompletedArgs(evt.OutputIndex, idx, completed, state)
+}
+
+func resToChatEmitCompletedArgs(outputIndex, idx int, completed string, state *ResponsesEventToChatState) []ChatCompletionsChunk {
+	current := state.OutputIndexToArguments[outputIndex]
 	if completed == "" || !strings.HasPrefix(completed, current) || completed == current {
 		return nil
 	}
 
 	remainder := completed[len(current):]
-	state.OutputIndexToArguments[evt.OutputIndex] = completed
-	delete(state.argumentBuffers, evt.OutputIndex)
+	state.OutputIndexToArguments[outputIndex] = completed
+	delete(state.argumentBuffers, outputIndex)
 	return []ChatCompletionsChunk{makeChatDeltaChunk(state, ChatDelta{
 		ToolCalls: []ChatToolCall{{
 			Index: &idx,
