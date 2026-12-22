@@ -34,6 +34,8 @@ env:
     patch/images-model-patterns
     fix/openai-invalid-encrypted-reasoning-retry
     patch/update-source-fork
+    fix/chat-stream-output-item-args
+    fix/responses-unknown-field-client-metadata
 
 jobs:
   release:
@@ -94,8 +96,8 @@ jobs:
         if: steps.v.outputs.skip == 'false'
         working-directory: backend
         run: |
-          go vet -tags unit ./internal/config/ ./internal/service/ ./internal/handler/
-          go test -tags unit ./internal/config/ ./internal/service/ ./internal/handler/
+          go vet -tags unit ./internal/config/ ./internal/service/ ./internal/handler/ ./internal/pkg/apicompat/
+          go test -tags unit ./internal/config/ ./internal/service/ ./internal/handler/ ./internal/pkg/apicompat/
 
       - uses: pnpm/action-setup@v6
         if: steps.v.outputs.skip == 'false'
