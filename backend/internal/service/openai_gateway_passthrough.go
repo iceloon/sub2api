@@ -907,14 +907,16 @@ func isOpenAIInvalidEncryptedContentError(statusCode int, upstreamMsg string, bo
 // Responses 中转）不带 error.code、仅以 message 表达的密文失效错误，例如
 // {"error":{"message":"invalid encrypted reasoning"}}。语义与 invalid_encrypted_content 相同。
 // 也覆盖 LiteLLM 这类把原始 OpenAI 错误整段包进 message 文本、外层 code 只写 "400" 的上游：
-// message 里出现 invalid_encrypted_content，或 "encrypted content ... could not be verified/decrypted"。
+// 只认 OpenAI 原文 "The encrypted content ... could not be verified ... could not be decrypted or parsed"，
+// 不认裸的 invalid_encrypted_content 字样（普通 400 回显用户文本时也可能带上它）。
 func isOpenAIInvalidEncryptedReasoningMessage(msg string) bool {
 	lower := strings.ToLower(msg)
-	if strings.Contains(lower, "invalid encrypted reasoning") || strings.Contains(lower, "invalid_encrypted_content") {
+	if strings.Contains(lower, "invalid encrypted reasoning") {
 		return true
 	}
-	return strings.Contains(lower, "encrypted content") &&
-		(strings.Contains(lower, "could not be verified") || strings.Contains(lower, "could not be decrypted"))
+	return strings.Contains(lower, "the encrypted content") &&
+		strings.Contains(lower, "could not be verified") &&
+		strings.Contains(lower, "could not be decrypted or parsed")
 }
 
 // sanitizeOpenAIPassthroughClientErrorText 脱敏透传错误字段，除常规敏感参数外，
