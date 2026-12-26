@@ -32,7 +32,7 @@ env:
   # 上游 PR 分支 feat/images-extra-model-prefixes 保持不动
   PATCHES: >-
     patch/images-model-patterns
-    fix/openai-invalid-encrypted-reasoning-retry
+    patch/encrypted-reasoning-retry
     patch/update-source-fork
     fix/chat-stream-output-item-args
     fix/responses-unknown-field-client-metadata
