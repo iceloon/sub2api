@@ -113,3 +113,34 @@ func TestClassifyOpenAIWSErrorEvent_InvalidEncryptedReasoningMessage(t *testing.
 	require.Equal(t, "invalid_encrypted_content", reason)
 	require.True(t, recoverable)
 }
+
+// LiteLLM 把原始 OpenAI 错误整段包进 message，外层 code 只有 "400"。
+const invalidEncryptedContentLiteLLMUpstreamBody = `{"error":{"code":"400","message":"litellm.BadRequestError: OpenAIException - {\n  \"error\": {\n    \"message\": \"The encrypted content gAAAA...Ag== could not be verified. Reason: Encrypted content could not be decrypted or parsed.\",\n    \"type\": \"invalid_request_error\",\n    \"param\": null,\n    \"code\": \"invalid_encrypted_content\"\n  }\n}\n\n This error occurs when load balancing Responses API across deployments with different API keys."}}`
+
+func TestIsOpenAIInvalidEncryptedContentError_LiteLLMWrappedVariant(t *testing.T) {
+	body := []byte(invalidEncryptedContentLiteLLMUpstreamBody)
+	require.True(t, isOpenAIInvalidEncryptedContentError(http.StatusBadRequest, "", body))
+	require.True(t, isOpenAIInvalidEncryptedReasoningMessage("The encrypted content gAAA could not be verified. Reason: Encrypted content could not be decrypted or parsed."))
+	require.False(t, isOpenAIInvalidEncryptedReasoningMessage("encrypted content is not supported by this model"))
+}
+
+func TestOpenAIForward_LiteLLMWrappedInvalidEncryptedContentRetriesWithoutEncryptedItems(t *testing.T) {
+	for _, passthrough := range []bool{true, false} {
+		c, rec := newInvalidEncryptedReasoningTestContext(invalidEncryptedReasoningRequestBody)
+		upstream := &httpUpstreamRecorder{responses: []*http.Response{
+			newInvalidEncryptedReasoningTestResponse(http.StatusBadRequest, invalidEncryptedContentLiteLLMUpstreamBody),
+			newInvalidEncryptedReasoningTestResponse(http.StatusOK,
+				`{"id":"resp_1","object":"response","model":"gpt-5.2","status":"completed","output":[],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`),
+		}}
+		svc := &OpenAIGatewayService{cfg: &config.Config{}, httpUpstream: upstream}
+		account := newInvalidEncryptedReasoningPassthroughAccount()
+		account.Extra = map[string]any{"openai_passthrough": passthrough}
+
+		_, err := svc.Forward(context.Background(), c, account, []byte(invalidEncryptedReasoningRequestBody))
+
+		require.NoError(t, err, "passthrough=%v", passthrough)
+		require.Equal(t, http.StatusOK, rec.Code, "passthrough=%v", passthrough)
+		require.Len(t, upstream.bodies, 2, "passthrough=%v", passthrough)
+		require.NotContains(t, string(upstream.bodies[1]), "encrypted_content", "passthrough=%v", passthrough)
+	}
+}
