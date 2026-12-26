@@ -122,6 +122,7 @@ func TestIsOpenAIInvalidEncryptedContentError_LiteLLMWrappedVariant(t *testing.T
 	require.True(t, isOpenAIInvalidEncryptedContentError(http.StatusBadRequest, "", body))
 	require.True(t, isOpenAIInvalidEncryptedReasoningMessage("The encrypted content gAAA could not be verified. Reason: Encrypted content could not be decrypted or parsed."))
 	require.False(t, isOpenAIInvalidEncryptedReasoningMessage("encrypted content is not supported by this model"))
+	require.False(t, isOpenAIInvalidEncryptedReasoningMessage("echoed user text: invalid_encrypted_content at secret-upstream.example"))
 }
 
 func TestOpenAIForward_LiteLLMWrappedInvalidEncryptedContentRetriesWithoutEncryptedItems(t *testing.T) {
