@@ -34,7 +34,7 @@ env:
     patch/images-model-patterns
     patch/encrypted-reasoning-retry
     patch/update-source-fork
-    fix/chat-stream-output-item-args
+    patch/chat-stream-output-item-args
     fix/responses-unknown-field-client-metadata
 
 jobs:
