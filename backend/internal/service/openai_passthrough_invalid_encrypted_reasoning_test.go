@@ -117,19 +117,33 @@ func TestClassifyOpenAIWSErrorEvent_InvalidEncryptedReasoningMessage(t *testing.
 // LiteLLM 把原始 OpenAI 错误整段包进 message，外层 code 只有 "400"。
 const invalidEncryptedContentLiteLLMUpstreamBody = `{"error":{"code":"400","message":"litellm.BadRequestError: OpenAIException - {\n  \"error\": {\n    \"message\": \"The encrypted content gAAAA...Ag== could not be verified. Reason: Encrypted content could not be decrypted or parsed.\",\n    \"type\": \"invalid_request_error\",\n    \"param\": null,\n    \"code\": \"invalid_encrypted_content\"\n  }\n}\n\n This error occurs when load balancing Responses API across deployments with different API keys."}}`
 
+// LiteLLM 的短句变体：只有 "Encrypted content could not be decrypted or parsed."（线上账号 4206 实际返回）。
+const invalidEncryptedContentLiteLLMShortUpstreamBody = `{"error":{"code":"400","message":"litellm.BadRequestError: OpenAIException - {\n  \"error\": {\n    \"message\": \"Encrypted content could not be decrypted or parsed.\",\n    \"type\": \"invalid_request_error\",\n    \"param\": \"input[0].encrypted_content\",\n    \"code\": \"invalid_encrypted_content\"\n  }\n}\n\n This error occurs when load balancing Responses API across deployments with different API keys.","param":null,"type":"invalid_request_error"}}`
+
 func TestIsOpenAIInvalidEncryptedContentError_LiteLLMWrappedVariant(t *testing.T) {
 	body := []byte(invalidEncryptedContentLiteLLMUpstreamBody)
 	require.True(t, isOpenAIInvalidEncryptedContentError(http.StatusBadRequest, "", body))
+	require.True(t, isOpenAIInvalidEncryptedContentError(http.StatusBadRequest, "", []byte(invalidEncryptedContentLiteLLMShortUpstreamBody)))
+	require.True(t, isOpenAIInvalidEncryptedReasoningMessage("Encrypted content could not be decrypted or parsed."))
 	require.True(t, isOpenAIInvalidEncryptedReasoningMessage("The encrypted content gAAA could not be verified. Reason: Encrypted content could not be decrypted or parsed."))
 	require.False(t, isOpenAIInvalidEncryptedReasoningMessage("encrypted content is not supported by this model"))
 	require.False(t, isOpenAIInvalidEncryptedReasoningMessage("echoed user text: invalid_encrypted_content at secret-upstream.example"))
 }
 
 func TestOpenAIForward_LiteLLMWrappedInvalidEncryptedContentRetriesWithoutEncryptedItems(t *testing.T) {
-	for _, passthrough := range []bool{true, false} {
+	for _, tc := range []struct {
+		passthrough bool
+		upstream    string
+	}{
+		{true, invalidEncryptedContentLiteLLMUpstreamBody},
+		{false, invalidEncryptedContentLiteLLMUpstreamBody},
+		{true, invalidEncryptedContentLiteLLMShortUpstreamBody},
+		{false, invalidEncryptedContentLiteLLMShortUpstreamBody},
+	} {
+		passthrough := tc.passthrough
 		c, rec := newInvalidEncryptedReasoningTestContext(invalidEncryptedReasoningRequestBody)
 		upstream := &httpUpstreamRecorder{responses: []*http.Response{
-			newInvalidEncryptedReasoningTestResponse(http.StatusBadRequest, invalidEncryptedContentLiteLLMUpstreamBody),
+			newInvalidEncryptedReasoningTestResponse(http.StatusBadRequest, tc.upstream),
 			newInvalidEncryptedReasoningTestResponse(http.StatusOK,
 				`{"id":"resp_1","object":"response","model":"gpt-5.2","status":"completed","output":[],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`),
 		}}
